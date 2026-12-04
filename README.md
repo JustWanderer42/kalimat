@@ -6,8 +6,9 @@ A web app for keeping a choir's Arabic song lyrics: right-to-left text in Arial,
 
 - Add a song by title and singer; lyrics are looked up automatically (LRCLIB, then lyrics.ovh) and only accepted when title and singer match
 - Edit lyrics by hand; your edits are never overwritten by automatic searches
+- Format lyrics like a printed choir sheet: colours (e.g. one per voice group), bold and underline, repeat brackets around several lines (×N), a ×N count on a single line, and icons (♫ music break, 👏 clap, 🚹 / 🚺 men / women, ⬆️, 🎤)
 - Song lists (setlists) in a chosen order, for concerts and rehearsals
-- Export the whole songbook or one list to a Word (.docx) file with a cover page, linked table of contents and one song per page
+- Export the whole songbook or one list to a Word (.docx) file with a cover page, linked table of contents and one song per page; formatted lyrics keep their colours, brackets and counts
 - Google sign-in for editors; a shared view-only code for members (no account needed)
 - Backup export / import (JSON)
 

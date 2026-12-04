@@ -1,7 +1,7 @@
 // Keeps the app itself available offline (songs are cached separately by Firestore).
 // Network first, so new versions show up as soon as you're online; cache as a fallback.
-const CACHE = "kalimat-v5";
-const SHELL = ["./", "index.html", "styles.css", "app.js", "lyrics-search.js", "word-export.js", "firebase-config.js", "site.js",
+const CACHE = "kalimat-v9";
+const SHELL = ["./", "index.html", "styles.css?v=8", "app.js", "lyrics-search.js", "rich-lyrics.js", "word-export.js", "firebase-config.js", "site.js",
   "manifest.webmanifest", "apple-touch-icon.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {

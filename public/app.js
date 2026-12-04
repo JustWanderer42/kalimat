@@ -11,6 +11,7 @@ import { firebaseConfig } from "./firebase-config.js";
 import { findLyrics } from "./lyrics-search.js";
 import { buildSongbookDocx } from "./word-export.js";
 import { site } from "./site.js";
+import { clean as cleanLyrics, toPlain, fromPlain, hasFormatting, toolbarHTML, attachEditor } from "./rich-lyrics.js";
 
 const ICON = {
   note: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 17.5a3.5 3.5 0 1 1-2-3.16V4.5l11-2v12a3.5 3.5 0 1 1-2-3.16V7.1l-7 1.27z"/></svg>',
@@ -129,7 +130,7 @@ async function runSearch(song, manual = false) {
     const patch = { status: r.status, updatedAt: Date.now() };
     if (r.status === "notfound" && hasLyrics(latest)) patch.status = ""; // keep existing lyrics, no "not found" label
     if (r.lyrics) {
-      Object.assign(patch, { lyrics: r.lyrics, source: r.source, matched: r.matched || "", matchedBy: "" });
+      Object.assign(patch, { lyrics: r.lyrics, lyricsHtml: "", source: r.source, matched: r.matched || "", matchedBy: "" });
       for (const k of ["album", "year", "genre", "duration", "artwork"]) if (r[k]) patch[k] = r[k];
     }
     await updateDoc(ref, patch);
@@ -506,7 +507,7 @@ function renderDetail() {
   const lyricsBody = busy && !hasLyrics(s)
     ? `<p class="hint" style="position:relative"><span class="spinner" aria-hidden="true"></span>Searching LRCLIB and lyrics.ovh…</p>`
     : hasLyrics(s)
-    ? `<div class="lyrics ${prefs.centered ? "center" : ""}" dir="rtl" lang="ar" style="font-size:${prefs.size}px">${esc(s.lyrics)}</div>
+    ? `<div class="lyrics ${s.lyricsHtml ? "rich" : ""} ${prefs.centered ? "center" : ""}" dir="rtl" lang="ar" style="font-size:${prefs.size}px">${s.lyricsHtml ? cleanLyrics(s.lyricsHtml) : esc(s.lyrics)}</div>
        ${s.source ? `<div class="source">Source: ${esc(s.source)}</div>` : ""}`
     : viewer() ? `<p class="hint" style="position:relative">No lyrics yet.</p>`
     : `<p class="hint" style="position:relative">${
@@ -582,15 +583,24 @@ function renderForm() {
     ${adding ? `<label class="card check"><input type="checkbox" id="f-request" checked>
       <div><b>Search online for lyrics and details</b><span>As soon as you save, Kalimat searches LRCLIB and lyrics.ovh for the lyrics, and iTunes for the album, year and artwork. Add the singer so it finds the right song.</span></div></label>` : ""}
     <section class="card lyrics-edit">
-      <label for="f-lyrics">Lyrics${adding ? " (optional)" : ""}</label>
-      <textarea id="f-lyrics" dir="rtl" lang="ar" style="font-size:${Math.min(prefs.size, 22)}px" placeholder="اكتب الكلمات هنا">${esc(s.lyrics)}</textarea>
+      <label id="f-lyrics-label">Lyrics${adding ? " (optional)" : ""}</label>
+      ${toolbarHTML()}
+      <div id="f-lyrics" class="lyrics-input lyrics rich" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="f-lyrics-label"
+        dir="rtl" lang="ar" style="font-size:${Math.min(prefs.size, 22)}px" data-placeholder="اكتب الكلمات هنا"></div>
+      <p class="hint" style="text-align:left">Select text, then tap a colour, B or U. Select lines and tap [ ×N to bracket them as a repeat; ×N adds a count to one line.</p>
     </section>
     <section class="card lyrics-edit">
       <label for="f-notes">Notes</label>
       <textarea id="f-notes" dir="auto" style="min-height:90px;font-size:16px" placeholder="Solo parts, key, rehearsal notes…">${esc(s.notes)}</textarea>
     </section>`;
+  const editor = document.getElementById("f-lyrics");
+  editor.innerHTML = s.lyricsHtml ? cleanLyrics(s.lyricsHtml) : s.lyrics ? fromPlain(s.lyrics) : "";
+  editor.querySelectorAll(".x").forEach(x => { x.contentEditable = "false"; });
+  if (detachEditor) detachEditor();
+  detachEditor = attachEditor(editor, app.querySelector(".rt-bar"));
   if (adding) document.getElementById("f-title").focus();
 }
+let detachEditor = null;
 
 // ---------- Writes ----------
 async function write(fn, okMsg) {
@@ -606,12 +616,14 @@ async function save() {
   const v = id => (document.getElementById("f-" + id)?.value ?? "").trim();
   const title = v("title");
   if (!title) { toast("Add a song title first."); document.getElementById("f-title").focus(); return; }
-  const lyrics = (document.getElementById("f-lyrics").value || "").replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const html = cleanLyrics(document.getElementById("f-lyrics").innerHTML);
+  const lyrics = toPlain(html);
+  const lyricsHtml = lyrics && hasFormatting(html) ? html : "";
   const now = Date.now();
   if (state.view === "add") {
     const wantSearch = document.getElementById("f-request").checked && !lyrics;
     const ref = doc(songsCol);
-    const data = { title, artist: v("artist"), album: "", year: "", genre: "", duration: 0, lyrics, notes: v("notes"),
+    const data = { title, artist: v("artist"), album: "", year: "", genre: "", duration: 0, lyrics, lyricsHtml, notes: v("notes"),
       source: lyrics ? "Added by you" : "", favorite: false, status: wantSearch ? "requested" : "", addedAt: now, updatedAt: now };
     // Don't wait for the server: with the offline cache the write is applied locally at once.
     setDoc(ref, data).catch(() => toast("Couldn’t save. Check your connection and try again."));
@@ -619,8 +631,8 @@ async function save() {
     render();
   } else {
     const s = current();
-    const patch = { title, artist: v("artist"), album: v("album"), year: v("year"), genre: v("genre"), lyrics, notes: v("notes"), updatedAt: now };
-    if (lyrics !== (s.lyrics || "")) { patch.source = lyrics ? "Edited by you" : ""; patch.matchedBy = ""; }
+    const patch = { title, artist: v("artist"), album: v("album"), year: v("year"), genre: v("genre"), lyrics, lyricsHtml, notes: v("notes"), updatedAt: now };
+    if (lyrics !== (s.lyrics || "") || lyricsHtml !== (s.lyricsHtml || "")) { patch.source = lyrics ? "Edited by you" : ""; patch.matchedBy = ""; }
     if (lyrics) patch.status = ""; // your lyrics are in: cancel any queued or interrupted search
     // A song still without lyrics is searched again once its title or singer changes.
     if (!lyrics && (patch.title !== s.title || patch.artist !== s.artist)) patch.status = "requested";
@@ -667,7 +679,7 @@ async function importBackup(file) {
   const listRows = rows && !Array.isArray(rows) && Array.isArray(rows.lists) ? rows.lists : [];
   if (rows && !Array.isArray(rows)) rows = rows.songs;
   if (!Array.isArray(rows)) { toast("That file isn’t a Kalimat backup."); return; }
-  const fields = ["title", "artist", "album", "year", "genre", "duration", "artwork", "lyrics", "notes", "source", "favorite", "status", "addedAt", "updatedAt", "matched", "matchedBy"];
+  const fields = ["title", "artist", "album", "year", "genre", "duration", "artwork", "lyrics", "lyricsHtml", "notes", "source", "favorite", "status", "addedAt", "updatedAt", "matched", "matchedBy"];
   const valid = rows.filter(r => r && typeof r.title === "string" && r.title.trim());
   const okId = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
   try {

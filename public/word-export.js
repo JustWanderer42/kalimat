@@ -2,6 +2,10 @@
 // a cover page, a linked table of contents (المحتويات), then each song on its own page under a
 // "title - singer" heading, right-to-left in Arial. Every page footer has the page number and a 🏠 link
 // back to the contents. No outside libraries: the .docx (a zip of XML files) is written here.
+// Formatted lyrics (song.lyricsHtml) keep their colours, bold/underline, ×N counts and repeat brackets:
+// a bracket becomes a borderless two-column table, the lines beside a blue edge and "×N" next to them.
+
+import { clean, COLORS } from "./rich-lyrics.js";
 
 const NAVY = "1F3864";
 
@@ -11,16 +15,69 @@ const xmlEsc = s => String(s ?? "")
 const hasArabic = s => /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/.test(s);
 
 /** One run of text in Arial; Arabic runs are marked right-to-left. */
-function run(text, { size = 24, bold = false, color = "", italic = false, style = "" } = {}) {
-  const rtl = hasArabic(text);
+function run(text, { size = 24, bold = false, color = "", italic = false, underline = false, style = "", rtl: forceRtl = false } = {}) {
+  const rtl = forceRtl || hasArabic(text);
   return `<w:r><w:rPr>${style ? `<w:rStyle w:val="${style}"/>` : ""}<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>` +
     `${bold ? "<w:b/><w:bCs/>" : ""}${italic ? "<w:i/><w:iCs/>" : ""}${color ? `<w:color w:val="${color}"/>` : ""}` +
+    `${underline ? `<w:u w:val="single"/>` : ""}` +
     `<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>${rtl ? "<w:rtl/>" : ""}</w:rPr>` +
     `<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>`;
 }
 
 const para = (inner, pPr = "") => `<w:p><w:pPr>${pPr}</w:pPr>${inner}</w:p>`;
 const LINE = `<w:spacing w:before="0" w:after="0" w:line="276" w:lineRule="auto"/>`;
+
+const BLUE = "0070C0";
+const HEX = Object.fromEntries(COLORS.map(c => [c.name, c.hex.slice(1).toUpperCase()]));
+
+/** Word runs for one formatted line (<div>): text keeps its colour, bold and underline; "×N" counts are blue. */
+function lineRuns(line) {
+  let out = "";
+  const walk = (node, fmt) => {
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) { if (n.data) out += run(n.data, fmt); continue; }
+      if (n.nodeType !== 1) continue;
+      if (n.classList.contains("x")) {
+        // RLMs keep the gap between the words and the count; LRMs keep "×2" reading left to right.
+        out += run("\u200f\u00a0\u00a0\u200f", { rtl: true }) + run("\u200e" + n.textContent + "\u200e", { color: BLUE, bold: true });
+        continue;
+      }
+      const f = { ...fmt };
+      if (n.tagName === "B") f.bold = true;
+      else if (n.tagName === "U") f.underline = true;
+      else if (n.tagName === "I") f.italic = true;
+      else if (n.tagName === "SPAN") { const c = [...n.classList].find(k => k.startsWith("c-")); if (c && HEX[c.slice(2)]) f.color = HEX[c.slice(2)]; }
+      walk(n, f);
+    }
+  };
+  walk(line, {});
+  return out;
+}
+
+/** Word XML for formatted lyrics. */
+function richLyricsXml(html) {
+  const box = new DOMParser().parseFromString(`<body>${clean(html)}</body>`, "text/html").body;
+  const P = `<w:bidi/>${LINE}`;
+  const linePara = d => para(d.textContent.trim() ? lineRuns(d) : "", P);
+  let xml = "", afterTable = false;
+  for (const d of box.children) {
+    if (!d.classList.contains("rep")) { xml += linePara(d); afterTable = false; continue; }
+    // Word joins tables that touch, which would merge two brackets into one: keep a thin paragraph between them.
+    if (afterTable) xml += `<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0" w:line="100" w:lineRule="exact"/></w:pPr></w:p>`;
+    afterTable = true;
+    // Bracket: right column holds the lines with a blue edge on its left; left column shows ×N, centred.
+    // In a right-to-left (bidiVisual) table Word mirrors sides, so the visually left edge is w:right.
+    const lines = [...d.querySelectorAll("div:not(.rep)")].map(linePara).join("");
+    const noBorders = `<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/>`;
+    xml += `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>${noBorders}</w:tblBorders>` +
+      `<w:tblLayout w:type="autofit"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar>` +
+      `<w:tblLook w:val="0000"/></w:tblPr><w:tblGrid><w:gridCol w:w="7000"/><w:gridCol w:w="1200"/></w:tblGrid><w:tr>` +
+      `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/><w:tcBorders><w:right w:val="single" w:sz="8" w:space="0" w:color="${BLUE}"/></w:tcBorders><w:tcMar><w:right w:w="240" w:type="dxa"/></w:tcMar></w:tcPr>${lines}</w:tc>` +
+      `<w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>` +
+      `${para(run("\u200e×" + d.dataset.x + "\u200e", { color: BLUE, bold: true }), `<w:bidi/>${LINE}<w:jc w:val="center"/>`)}</w:tc></w:tr></w:tbl>`;
+  }
+  return xml;
+}
 
 /** Rough page count per song, used only as the starting page numbers in the contents; Word refreshes them on opening. */
 function estimatePages(song) {
@@ -68,7 +125,8 @@ export function buildSongbookDocx(songs, opts = {}) {
     const anchor = `_Toc${100000 + i}`;
     body += `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:bookmarkStart w:id="${i + 1}" w:name="${anchor}"/>` +
       `${run(heading(s), { size: 28, bold: true, color: NAVY })}<w:bookmarkEnd w:id="${i + 1}"/></w:p>`;
-    for (const line of String(s.lyrics || "").replace(/\r\n?/g, "\n").split("\n")) {
+    if (s.lyricsHtml) body += richLyricsXml(s.lyricsHtml);
+    else for (const line of String(s.lyrics || "").replace(/\r\n?/g, "\n").split("\n")) {
       body += para(line.trim() ? run(line.trimEnd()) : "", `<w:bidi/>${LINE}`);
     }
     const notes = String(s.notes || "").trim();
