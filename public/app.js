@@ -706,7 +706,7 @@ app.addEventListener("click", async e => {
   const editing = ["edit", "save", "fav", "search", "export", "import", "delete", "moveup", "movedown", "removefromlist",
     "pick", "pickdone", "deletelist", "addto", "newlistwith"];
   if (viewer() && editing.includes(a)) return;
-  if (a !== "delete") state.confirmDelete = false;
+  if (a !== "delete" && a !== "deletelist") state.confirmDelete = false;
   switch (a) {
     case "signin": signIn(); break;
     case "signout": await signOut(auth); break;
